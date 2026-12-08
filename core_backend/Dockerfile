@@ -20,9 +20,16 @@ RUN useradd -ms /bin/bash -d ${HOME_DIR} container_user \
     && mkdir -p ${WHISPER_MODEL_DIR} \
     && chown -R container_user:container_user ${WHISPER_MODEL_DIR}
 
-# Copy requirements and install Python dependencies
-COPY requirements.txt /requirements.txt
-RUN pip install --no-cache-dir -r /requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+# Install Python dependencies from uv.lock into /opt/venv (outside HOME_DIR so
+# the final stage can copy it on its own). --frozen fails the build if
+# uv.lock is out of date with pyproject.toml instead of silently re-resolving.
+COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
+COPY pyproject.toml uv.lock /deps/
+RUN cd /deps && uv sync --frozen --no-dev --no-install-project --no-cache
 
 # Copy the application source code
 COPY . ${HOME_DIR}
@@ -47,9 +54,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy the Python packages and other dependencies from the build stage
-COPY --from=build /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
-COPY --from=build /usr/local/bin /usr/local/bin
+# Copy the virtualenv from the build stage. Its interpreter symlinks to
+# /usr/local/bin/python3, which this identical base image also provides.
+COPY --from=build /opt/venv /opt/venv
 
 # Copy the application files and directories from the build stage
 COPY --from=build ${HOME_DIR} ${HOME_DIR}
@@ -57,6 +64,7 @@ COPY --from=build /tmp/prometheus /tmp/prometheus
 COPY --from=build ${WHISPER_MODEL_DIR} ${WHISPER_MODEL_DIR}
 
 # Set environment variables
+ENV PATH="/opt/venv/bin:${PATH}"
 ENV PYTHONPATH="${PYTHONPATH}:${HOME_DIR}"
 ENV PORT=${PORT}
 ENV WHISPER_MODEL_DIR=${WHISPER_MODEL_DIR}
