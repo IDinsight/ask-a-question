@@ -1,0 +1,6 @@
+__pycache__
+*.pyc
+.pytest_cache
+# Local virtualenv (host binaries); the image builds its own from uv.lock
+.venv
+.mypy_cache

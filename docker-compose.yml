@@ -1,0 +1,145 @@
+# Local stack: every AAQ component on its own host port, no Caddy in front.
+#
+#   admin_app        http://localhost:3000
+#   core_backend     http://localhost:8000      (Swagger: /docs)
+#   speech_service   http://localhost:8001      (Swagger: /docs)
+#   docs (mkdocs)    http://localhost:8080
+#   litellm_proxy    http://localhost:4001
+#   postgres         localhost:5434
+#   redis            localhost:6380
+#
+# Env files are shared with deployment/docker-compose/ — copy the
+# template.*.env files there to .base.env / .core_backend.env /
+# .litellm_proxy.env (and add .gcp_credentials.json) before running:
+#
+#   docker compose up --build
+#
+# Source is bind-mounted, so core_backend, admin_app and docs hot-reload.
+
+services:
+  core_backend:
+    build:
+      context: ./core_backend
+      dockerfile: Dockerfile.dev
+    # Run migrations, then start uvicorn with --reload (see main.py).
+    command: >
+      /bin/sh -c "python -m alembic upgrade head && python main.py"
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./core_backend:/usr/src/aaq_backend
+      - temp:/usr/src/aaq_backend/temp
+      - ./deployment/docker-compose/.gcp_credentials.json:/app/credentials.json
+    env_file:
+      - ./deployment/docker-compose/.base.env
+      - ./deployment/docker-compose/.core_backend.env
+      - ./deployment/docker-compose/.litellm_proxy.env
+      # Service's own .env last, so its values win over the shared files.
+      - path: ./core_backend/.env
+        required: false
+    environment:
+      # `environment` beats every env_file, so these container-networking
+      # overrides hold even when core_backend/.env points at localhost.
+      - POSTGRES_HOST=relational_db
+      - POSTGRES_PORT=5432
+      - REDIS_HOST=redis://redis:6379
+      - LITELLM_ENDPOINT=http://litellm_proxy:4000
+      - CUSTOM_STT_ENDPOINT=http://speech_service:8001/transcribe
+      - CUSTOM_TTS_ENDPOINT=http://speech_service:8001/synthesize
+      # Served directly on :8000 rather than behind Caddy's /api prefix, so
+      # an empty root path keeps /docs and /openapi.json working.
+      - BACKEND_ROOT_PATH=
+    depends_on:
+      - relational_db
+      - redis
+      - litellm_proxy
+      - speech_service
+
+  admin_app:
+    build:
+      context: ./admin_app
+      dockerfile: Dockerfile.dev
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./admin_app:/app
+      - /app/node_modules # keep the image's node_modules, not the host's
+    env_file:
+      - ./deployment/docker-compose/.base.env
+      - path: ./admin_app/.env
+        required: false
+    environment:
+      # Browser calls go to the host port; BFF (server-side) calls stay on
+      # the compose network.
+      - NEXT_PUBLIC_BACKEND_URL=http://localhost:8000
+      - BACKEND_INTERNAL_URL=http://core_backend:8000
+    depends_on:
+      - core_backend
+
+  docs:
+    # uvx runs mkdocs in a throwaway env; same pins as requirements-dev.txt.
+    image: ghcr.io/astral-sh/uv:0.11.26-python3.12-trixie-slim
+    working_dir: /site
+    command: >
+      uvx --from mkdocs-material==9.5.3
+      --with pymdown-extensions==10.3
+      --with mkdocs-glightbox==0.3.4
+      --with mkdocs-open-in-new-tab==1.0.3
+      mkdocs serve --dev-addr 0.0.0.0:8000
+    restart: unless-stopped
+    ports:
+      - "8080:8000"
+    volumes:
+      - ./mkdocs.yml:/site/mkdocs.yml:ro
+      - ./docs:/site/docs:ro
+
+  # ---- optional_components ------------------------------------------------
+  speech_service:
+    build:
+      context: ./optional_components/speech_api
+      dockerfile: Dockerfile
+      args:
+        PREFERRED_MODEL: "small"
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    volumes:
+      - temp:/usr/src/speech_service/temp
+
+  # ---- infrastructure -----------------------------------------------------
+  litellm_proxy:
+    image: ghcr.io/berriai/litellm:v1.97.0
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "4"]
+    ports:
+      - "4001:4000"
+    volumes:
+      - ./deployment/docker-compose/litellm_proxy_config.yaml:/app/config.yaml
+      - ./deployment/docker-compose/.gcp_credentials.json:/app/credentials.json
+    env_file:
+      - ./deployment/docker-compose/.litellm_proxy.env
+
+  relational_db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    ports:
+      - "5434:5432"
+    volumes:
+      - db_volume:/var/lib/postgresql/data
+    # Same files as core_backend so POSTGRES_USER/PASSWORD/DB always match.
+    env_file:
+      - ./deployment/docker-compose/.core_backend.env
+      - path: ./core_backend/.env
+        required: false
+
+  redis:
+    image: redis:6.0-alpine
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+
+volumes:
+  temp:
+  db_volume:

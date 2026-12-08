@@ -9,3 +9,6 @@ __pycache__
 
 # Local secrets must never be baked into the image
 .env
+
+# Local virtualenv (macOS binaries); the image builds its own from uv.lock
+.venv
