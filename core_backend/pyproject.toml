@@ -56,3 +56,13 @@ dependencies = [
 
 [tool.fastapi]
 entrypoint = "main:app"
+
+# Linux (i.e. the Docker images) gets CPU-only torch; PyPI's Linux wheels pull
+# ~GBs of CUDA libraries we never use. macOS PyPI wheels are already CPU-only.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

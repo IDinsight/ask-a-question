@@ -25,8 +25,17 @@ RUN mkdir -p ${WHISPER_MODEL_DIR} \
 RUN mkdir -p ${PIPER_MODELS_DIR} \
     && chown -R container_user:container_user ${PIPER_MODELS_DIR}
 
-COPY requirements.txt /requirements.txt
-RUN pip install --no-cache-dir -r /requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+# Install Python dependencies from uv.lock into /opt/venv. --frozen fails the
+# build if uv.lock is stale. The dev group (pytest) stays in: `make tests` runs
+# pytest inside this image.
+COPY --from=ghcr.io/astral-sh/uv:0.11.26 /uv /bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
+ENV PATH="/opt/venv/bin:${PATH}"
+COPY pyproject.toml uv.lock /deps/
+RUN cd /deps && uv sync --frozen --no-install-project --no-cache
 
 WORKDIR ${HOME_DIR}
 

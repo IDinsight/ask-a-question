@@ -1,0 +1,42 @@
+[project]
+name = "speech-api"
+version = "0.1.0"
+description = "Self-hosted speech-to-text (Whisper) and text-to-speech (Piper) service for AAQ"
+# Matches the Docker image (python:3.12-slim-bookworm).
+requires-python = ">=3.12,<3.13"
+# Exact pins mirrored from requirements.txt
+dependencies = [
+    "gunicorn==23.0.0",
+    "uvicorn==0.23.2",
+    "openai-whisper==20250625",
+    "ffmpeg-python==0.2.0",
+    "fastapi==0.109.1",
+    "python-multipart==0.0.9",
+    "litellm==1.61.15",
+    "openai>=1.61.0,<3",
+    "aiohttp==3.10.11",
+    "sounddevice==0.5.0",
+    "soundfile==0.12.1",
+    "piper-tts==1.7.0",
+    # Not imported directly (openai-whisper needs it), but listed so the
+    # CPU-only source below applies; uv sources only affect direct deps.
+    "torch==2.15.0",
+]
+
+[dependency-groups]
+# Installed in the image too: `make tests` runs pytest inside the container.
+dev = [
+    "pytest==7.4.2",
+    "pytest-asyncio==0.23.2",
+    "httpx==0.25.0",
+]
+
+# Linux (i.e. the Docker image) gets CPU-only torch (pulled in by
+# openai-whisper); PyPI's Linux wheels add ~GBs of unused CUDA libraries.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
